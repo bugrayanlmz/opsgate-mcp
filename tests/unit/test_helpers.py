@@ -6,7 +6,7 @@ import pytest
 
 from opsgate.catalog import pretty_check
 from opsgate.db import to_jsonable
-from opsgate.devtools.seed import SeedConfig, fake_tckn, generate
+from opsgate.devtools.seed import BRANDS, CATEGORIES, SeedConfig, fake_tckn, generate
 from opsgate.formatting import fmt_number, markdown_table, md_cell
 
 
@@ -93,6 +93,20 @@ class TestSeed:
 
     def test_emails_use_reserved_domains(self, dataset) -> None:
         assert all(c[2].split("@")[1] in {"example.com", "example.net", "example.org"} for c in dataset.customers)
+
+    def test_product_names_are_unique(self) -> None:
+        products = generate(SeedConfig(anchor=dt.datetime(2026, 12, 1, 12, tzinfo=dt.UTC))).products
+        names = [p[2] for p in products]
+        assert len(names) == len(set(names)) == 300
+
+    def test_prices_follow_the_product_kind(self, dataset) -> None:
+        ranges = {kind: rng for kinds, _ in CATEGORIES.values() for kind, rng in kinds.items()}
+        for _, _, name, _, price, cost, _, _ in dataset.products:
+            brand = next(b for b in BRANDS if name.startswith(b + " "))
+            kind = name.removeprefix(brand + " ").rsplit(" ", 1)[0]
+            lo, hi = ranges[kind]
+            assert lo <= price <= hi, f"{name}: {price} not in {lo}-{hi}"
+            assert cost < price
 
     def test_includes_prompt_injection_tickets(self, dataset) -> None:
         bodies = [t[4] for t in dataset.support_tickets]

@@ -31,20 +31,32 @@ CITIES: dict[str, tuple[str, int]] = {
     "Trabzon": ("Karadeniz", 2), "Denizli": ("Ege", 2), "Malatya": ("Doğu Anadolu", 2), "Erzurum": ("Doğu Anadolu", 2),
 }  # fmt: skip
 
-CATEGORIES: dict[str, tuple[list[str], tuple[int, int], int]] = {
-    # category: (product kinds, price range in TRY, popularity)
-    "Electronics": (["Bluetooth Headphones", "Smartwatch", "Soundbar", "Power Bank", "Wireless Speaker"], (400, 9000), 14),
-    "Computers": (["Laptop", "Mechanical Keyboard", "Wireless Mouse", "Monitor", "External SSD"], (300, 45000), 8),
-    "Phones & Accessories": (["Smartphone", "Phone Case", "Screen Protector", "Charger"], (100, 40000), 12),
-    "Home & Living": (["Bedding Set", "Decorative Pillow", "Desk Lamp", "Rug", "Wall Clock"], (150, 4000), 10),
-    "Kitchen": (["Turkish Coffee Maker", "Air Fryer", "Cookware Set", "Tea Maker", "Blender"], (250, 7000), 9),
-    "Clothing": (["Coat", "Sweater", "Shirt", "Jeans", "Dress", "T-Shirt"], (150, 3500), 16),
-    "Shoes": (["Running Shoes", "Boots", "Sneakers", "Slippers", "Dress Shoes"], (200, 4500), 9),
-    "Cosmetics": (["Perfume", "Moisturizer", "Sunscreen", "Shampoo", "Lipstick"], (80, 3000), 10),
-    "Sports & Outdoor": (["Yoga Mat", "Dumbbell Set", "Camping Tent", "Bike Helmet", "Thermos"], (150, 6000), 6),
-    "Books": (["Novel", "Self-Help Book", "Children's Book", "History Book"], (60, 400), 7),
-    "Toys": (["Building Set", "Puzzle", "Plush Toy", "Board Game", "RC Car"], (100, 3000), 5),
-    "Pet Supplies": (["Cat Food", "Dog Food", "Cat Litter", "Scratching Post"], (80, 1500), 4),
+CATEGORIES: dict[str, tuple[dict[str, tuple[int, int]], int]] = {
+    # category: ({product kind: price range in TRY}, popularity)
+    "Electronics": ({"Bluetooth Headphones": (500, 6000), "Smartwatch": (1500, 15000), "Soundbar": (2500, 20000),
+                     "Power Bank": (300, 2500), "Wireless Speaker": (700, 9000)}, 14),
+    "Computers": ({"Laptop": (15000, 80000), "Mechanical Keyboard": (800, 6000), "Wireless Mouse": (250, 3000),
+                   "Monitor": (4000, 30000), "External SSD": (1500, 8000)}, 8),
+    "Phones & Accessories": ({"Smartphone": (8000, 70000), "Phone Case": (100, 900), "Screen Protector": (80, 600),
+                              "Charger": (200, 1500)}, 12),
+    "Home & Living": ({"Bedding Set": (600, 4000), "Decorative Pillow": (150, 800), "Desk Lamp": (300, 2500),
+                       "Rug": (800, 9000), "Wall Clock": (200, 1500)}, 10),
+    "Kitchen": ({"Turkish Coffee Maker": (1000, 5000), "Air Fryer": (2000, 9000), "Cookware Set": (1500, 12000),
+                 "Tea Maker": (1000, 5000), "Blender": (800, 6000)}, 9),
+    "Clothing": ({"Coat": (1500, 8000), "Sweater": (400, 2500), "Shirt": (300, 1800), "Jeans": (500, 2500),
+                  "Dress": (500, 4000), "T-Shirt": (150, 900)}, 16),
+    "Shoes": ({"Running Shoes": (1500, 7000), "Boots": (1500, 6000), "Sneakers": (1000, 5000),
+               "Slippers": (150, 900), "Dress Shoes": (1200, 5000)}, 9),
+    "Cosmetics": ({"Perfume": (800, 6000), "Moisturizer": (200, 1500), "Sunscreen": (200, 1200),
+                   "Shampoo": (80, 500), "Lipstick": (150, 1200)}, 10),
+    "Sports & Outdoor": ({"Yoga Mat": (250, 1500), "Dumbbell Set": (500, 4000), "Camping Tent": (1500, 12000),
+                          "Bike Helmet": (600, 4000), "Thermos": (300, 2000)}, 6),
+    "Books": ({"Novel": (100, 450), "Self-Help Book": (100, 400), "Children's Book": (60, 300),
+               "History Book": (150, 600)}, 7),
+    "Toys": ({"Building Set": (300, 4000), "Puzzle": (100, 800), "Plush Toy": (150, 1000), "Board Game": (300, 2000),
+              "RC Car": (500, 4000)}, 5),
+    "Pet Supplies": ({"Cat Food": (300, 2500), "Dog Food": (300, 3000), "Cat Litter": (150, 900),
+                      "Scratching Post": (300, 2500)}, 4),
 }  # fmt: skip
 
 BRANDS = ["Anka", "Lale", "Ege", "Toros", "Kartal", "Nova", "Tuna", "Mavi Ay", "Pera", "Kuzey"]
@@ -151,6 +163,16 @@ def _ascii(text: str) -> str:
     return text.translate(str.maketrans("çğıöşüÇĞİÖŞÜâÂ", "cgiosuCGIOSUaA")).lower().replace(" ", "")
 
 
+def _unique_name(rng: random.Random, kind: str, used: set[str]) -> str:
+    """Brand + kind + variant; retries until the name is unused, so every product name is unique."""
+    for _ in range(1000):
+        name = f"{rng.choice(BRANDS)} {kind} {rng.choice(VARIANTS)}"
+        if name not in used:
+            used.add(name)
+            return name
+    raise RuntimeError(f"Ran out of unique names for {kind!r}; add more brands or variants.")
+
+
 def fake_tckn(rng: random.Random) -> str:
     """An 11-digit number that passes the format checks but does not belong to a real person."""
     d = [rng.randint(1, 9)] + [rng.randint(0, 9) for _ in range(8)]
@@ -172,20 +194,24 @@ def generate(cfg: SeedConfig) -> Dataset:
     ds.categories = [(i, name) for i, name in enumerate(cat_names, start=1)]
     product_pick_weights: list[float] = []
     product_prices: dict[int, Decimal] = {}
+    used_names: set[str] = set()
     for pid in range(1, cfg.products + 1):
-        cat_id = rng.choices(range(1, len(cat_names) + 1), weights=[CATEGORIES[c][2] for c in cat_names])[0]
-        kinds, (lo, hi), popularity = CATEGORIES[cat_names[cat_id - 1]]
+        cat_id = rng.choices(range(1, len(cat_names) + 1), weights=[CATEGORIES[c][1] for c in cat_names])[0]
+        kinds, popularity = CATEGORIES[cat_names[cat_id - 1]]
+        kind = rng.choice(list(kinds))
+        lo, hi = kinds[kind]
+        cat_lo = min(low for low, _ in kinds.values())
         price = math.exp(rng.uniform(math.log(lo), math.log(hi)))
         price = max(lo, round(price, -1) - 0.10) if price > 50 else round(price, 2)
         cost = price * rng.uniform(0.45, 0.75)
         stock = 0 if rng.random() < 0.05 else rng.randint(1, 500)
-        name = f"{rng.choice(BRANDS)} {rng.choice(kinds)} {rng.choice(VARIANTS)}"
+        name = _unique_name(rng, kind, used_names)
         ds.products.append(
             (pid, f"SKU-{cat_id:02d}-{pid:05d}", name, cat_id, _money(price), _money(cost), stock, rng.random() > 0.05)
         )
         product_prices[pid] = _money(price)
         # Zipf-like: a few products sell a lot; expensive products sell less.
-        product_pick_weights.append(popularity / (rng.random() * 9 + 1) / math.sqrt(price / lo))
+        product_pick_weights.append(popularity / (rng.random() * 9 + 1) / math.sqrt(price / cat_lo))
     product_picker = _Weighted(list(product_prices), product_pick_weights)
 
     # Customers ------------------------------------------------------------------------------------
