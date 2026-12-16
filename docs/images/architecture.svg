@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img">
+  <title>OpsGate architecture</title>
+  <desc>Claude sends a request over MCP to the OpsGate server. Its SQL guard validates the query in six steps, then the query runs under the read-only mcp_reader role on PostgreSQL. Results return to Claude; rejected queries return an explanatory error without reaching the database.</desc>
+  <defs>
+    <marker id="a-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4f46e5"/></marker>
+    <marker id="a-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#059669"/></marker>
+    <marker id="a-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker>
+    <style>
+      text { font-family: Inter, -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; fill: #111827; }
+      .h { font-weight: 600; }
+      .m { fill: #6b7280; }
+      .code { font-family: "SF Mono", Menlo, Consolas, monospace; fill: #374151; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="#ffffff"/>
+
+  <!-- Client -->
+  <rect x="60" y="300" width="250" height="220" rx="16" fill="#ffffff" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="185" y="350" text-anchor="middle" class="h" font-size="26">Claude</text>
+  <text x="185" y="378" text-anchor="middle" class="m" font-size="16">MCP client</text>
+  <rect x="85" y="405" width="200" height="80" rx="12" fill="#eef0ff"/>
+  <text x="185" y="438" text-anchor="middle" font-size="15">"Which products sold</text>
+  <text x="185" y="461" text-anchor="middle" font-size="15">best last month?"</text>
+
+  <!-- OpsGate container -->
+  <rect x="390" y="70" width="760" height="760" rx="20" fill="#f7f8ff" stroke="#c7cdf5" stroke-width="1.5"/>
+  <text x="420" y="112" class="h" font-size="22">OpsGate MCP server</text>
+  <text x="1120" y="112" text-anchor="end" class="m" font-size="15">Python · MCP SDK</text>
+
+  <!-- Row 1: tools, resources, prompts -->
+  <rect x="420" y="140" width="220" height="150" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="440" y="176" class="h" font-size="18">Tools</text>
+  <text x="440" y="212" class="code" font-size="14">list_tables</text>
+  <text x="440" y="236" class="code" font-size="14">describe_table</text>
+  <text x="440" y="260" class="code" font-size="14">run_sql_query</text>
+
+  <rect x="655" y="140" width="220" height="150" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="675" y="176" class="h" font-size="18">Resources</text>
+  <text x="675" y="212" class="code" font-size="14">glossary://terms</text>
+  <text x="675" y="236" class="code" font-size="14">schema://overview</text>
+  <text x="675" y="262" class="m" font-size="14">business definitions</text>
+
+  <rect x="890" y="140" width="220" height="150" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="910" y="176" class="h" font-size="18">Prompts</text>
+  <text x="910" y="212" class="code" font-size="14">monthly_sales_report</text>
+  <text x="910" y="236" class="code" font-size="14">customer_risk_analysis</text>
+  <text x="910" y="262" class="m" font-size="14">reusable templates</text>
+
+  <!-- Tools -> guard -->
+  <line x1="530" y1="292" x2="530" y2="331" stroke="#4f46e5" stroke-width="2" marker-end="url(#a-blue)"/>
+
+  <!-- SQL guard -->
+  <rect x="420" y="335" width="690" height="290" rx="14" fill="#eef0ff" stroke="#a5adf0" stroke-width="1.5"/>
+  <text x="445" y="370" class="h" font-size="18">SQL guard</text>
+  <text x="545" y="370" class="m" font-size="14">every query is parsed into a syntax tree (sqlglot) before anything runs</text>
+
+  <g font-size="15">
+    <rect x="445" y="392" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="550" y="430" text-anchor="middle" class="h">Single SELECT only</text>
+    <text x="550" y="456" text-anchor="middle" class="m" font-size="13">no ; chains, no DDL</text>
+
+    <rect x="665" y="392" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="770" y="430" text-anchor="middle" class="h">No hidden writes</text>
+    <text x="770" y="456" text-anchor="middle" class="m" font-size="13">DELETE in CTE, SELECT INTO</text>
+
+    <rect x="885" y="392" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="990" y="430" text-anchor="middle" class="h">Risky functions blocked</text>
+    <text x="990" y="456" text-anchor="middle" class="m" font-size="13">pg_*, dblink, set_config</text>
+
+    <rect x="445" y="504" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="550" y="542" text-anchor="middle" class="h">Business tables only</text>
+    <text x="550" y="568" text-anchor="middle" class="m" font-size="13">no system catalogs</text>
+
+    <rect x="665" y="504" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="770" y="542" text-anchor="middle" class="h">Row limit enforced</text>
+    <text x="770" y="568" text-anchor="middle" class="m" font-size="13">LIMIT n + 1 detects truncation</text>
+
+    <rect x="885" y="504" width="210" height="96" rx="10" fill="#ffffff" stroke="#c7cdf5"/>
+    <text x="990" y="542" text-anchor="middle" class="h">SQL rebuilt from tree</text>
+    <text x="990" y="568" text-anchor="middle" class="m" font-size="13">comments never executed</text>
+  </g>
+
+  <!-- Response -->
+  <rect x="420" y="655" width="690" height="145" rx="14" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="445" y="692" class="h" font-size="18">Response</text>
+  <text x="445" y="722" class="m" font-size="15">Markdown table for the model + validated JSON for the client</text>
+  <text x="445" y="748" class="m" font-size="15">Database text is labeled as data, not instructions</text>
+  <text x="445" y="774" class="m" font-size="15">Errors explain how to fix the query</text>
+
+  <!-- Role -->
+  <rect x="1210" y="335" width="330" height="200" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+  <text x="1235" y="370" class="h" font-size="18">mcp_reader role</text>
+  <text x="1235" y="393" class="m" font-size="14">primary defense, in the database</text>
+  <text x="1235" y="426" font-size="15">• SELECT only, read-only transactions</text>
+  <text x="1235" y="453" font-size="15">• national ID column not granted</text>
+  <text x="1235" y="480" font-size="15">• statement timeout on every query</text>
+  <text x="1235" y="507" font-size="15">• cannot write even if guard fails</text>
+
+  <!-- Database -->
+  <path d="M1225 600 L1225 760 A150 22 0 0 0 1525 760 L1525 600" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.5"/>
+  <ellipse cx="1375" cy="600" rx="150" ry="22" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.5"/>
+  <text x="1375" y="684" text-anchor="middle" class="h" font-size="20">PostgreSQL</text>
+  <text x="1375" y="710" text-anchor="middle" class="m" font-size="14">shop schema · synthetic data</text>
+
+  <!-- Flows -->
+  <text x="335" y="340" text-anchor="middle" class="m" font-size="13">MCP</text>
+  <path d="M312 350 L360 350 L360 215 L414 215" fill="none" stroke="#4f46e5" stroke-width="2" marker-end="url(#a-blue)"/>
+  <line x1="1112" y1="480" x2="1204" y2="480" stroke="#4f46e5" stroke-width="2" marker-end="url(#a-blue)"/>
+  <line x1="1375" y1="537" x2="1375" y2="572" stroke="#4f46e5" stroke-width="2" marker-end="url(#a-blue)"/>
+  <line x1="1225" y1="730" x2="1116" y2="730" stroke="#059669" stroke-width="2" marker-end="url(#a-green)"/>
+  <path d="M418 727 L185 727 L185 526" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#a-green)"/>
+  <path d="M418 560 L350 560 L350 480 L316 480" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#a-red)"/>
+
+  <!-- Legend -->
+  <line x1="60" y1="866" x2="100" y2="866" stroke="#4f46e5" stroke-width="2"/>
+  <text x="110" y="871" class="m" font-size="15">request</text>
+  <line x1="200" y1="866" x2="240" y2="866" stroke="#059669" stroke-width="2"/>
+  <text x="250" y="871" class="m" font-size="15">results</text>
+  <line x1="340" y1="866" x2="380" y2="866" stroke="#dc2626" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="390" y="871" class="m" font-size="15">rejected: an explanatory error, the database is never touched</text>
+</svg>

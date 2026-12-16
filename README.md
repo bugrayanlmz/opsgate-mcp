@@ -15,18 +15,7 @@ Europe/Istanbul time zone, and a national ID column (`tckn`) that is hidden from
 
 ## How it works
 
-```mermaid
-flowchart LR
-    C["MCP client<br/>Claude Desktop / Claude Code / Cursor"] -- stdio --> S
-    subgraph S["OpsGate MCP server"]
-        T["Tools<br/>list_tables · describe_table · run_sql_query"]
-        R["Resources<br/>glossary://terms · schema://overview"]
-        P["Prompts<br/>monthly report · customer risk analysis"]
-        G["SQL guard<br/>AST validation · LIMIT · function/table rules"]
-        T --> G
-    end
-    G -- "mcp_reader role<br/>read-only transaction + timeout" --> DB[("PostgreSQL<br/>shop schema")]
-```
+![OpsGate architecture](docs/images/architecture.png)
 
 When a question comes in, the model typically:
 
