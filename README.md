@@ -1,143 +1,149 @@
 # OpsGate
 
-**Şirket içi SQL ve REST sistemlerini LLM'lere güvenli şekilde açan bir MCP server.**
+**An MCP server that safely exposes internal SQL and REST systems to LLMs.**
 
-Çoğu "LLM'i veritabanına bağla" örneği `execute_sql(query)` ile biter. OpsGate, bir şirketin bunu gerçekten
-kullanabilmesi için gereken katmanları ekler: SQL doğrulama, veritabanı düzeyinde yetki, kişisel veri
-koruması, iş terimleri sözlüğü ve (yol haritasında) insan onaylı yazma işlemleri, RBAC, audit log ve eval.
+Most "connect an LLM to your database" examples stop at `execute_sql(query)`. OpsGate adds the layers a company
+would actually need before using it: SQL validation, database-level permissions, protection of personal data,
+a business glossary, and (on the roadmap) human-approved write actions, RBAC, audit logging and evals.
 
-Örnek alan: sentetik bir e-ticaret şirketi (müşteri, ürün, sipariş, ödeme, iade, destek kaydı).
+Example domain: a synthetic Turkish e-commerce company (customers, products, orders, payments, returns, support
+tickets). Schema comments, the glossary and error messages are in Turkish; you can ask questions in any language.
 
-> Durum: **Faz 1 tamam** (salt okuma SQL). Sonraki fazlar için [Yol haritası](#yol-haritası).
+> Status: **Phase 1 complete** (read-only SQL). See the [roadmap](#roadmap) for what comes next.
 
-## Nasıl çalışır
+## How it works
 
 ```mermaid
 flowchart LR
-    C["MCP istemcisi<br/>Claude Desktop / Claude Code / Cursor"] -- stdio --> S
+    C["MCP client<br/>Claude Desktop / Claude Code / Cursor"] -- stdio --> S
     subgraph S["OpsGate MCP server"]
         T["Tools<br/>list_tables · describe_table · run_sql_query"]
         R["Resources<br/>glossary://terms · schema://overview"]
-        P["Prompts<br/>aylık rapor · müşteri risk analizi"]
-        G["SQL guard<br/>AST doğrulama · LIMIT · fonksiyon/tablo kuralları"]
+        P["Prompts<br/>monthly report · customer risk analysis"]
+        G["SQL guard<br/>AST validation · LIMIT · function/table rules"]
         T --> G
     end
-    G -- "mcp_reader rolü<br/>salt okuma işlem + zaman aşımı" --> DB[("PostgreSQL<br/>shop şeması")]
+    G -- "mcp_reader role<br/>read-only transaction + timeout" --> DB[("PostgreSQL<br/>shop schema")]
 ```
 
-Bir soru geldiğinde model tipik olarak şunu yapar:
+When a question comes in, the model typically:
 
-1. `glossary://terms` ile "net ciro", "iade oranı" gibi terimlerin şirket tanımını okur.
-2. `list_tables` ve `describe_table` ile tabloları, kolon açıklamalarını ve izinli değerleri (`status ∈ {...}`) öğrenir.
-3. `run_sql_query` ile tek bir SELECT çalıştırır. Sonuç hem okunabilir bir markdown tablo hem de
-   şemalı yapısal veri (`structured_content`) olarak döner.
+1. Reads `glossary://terms` to learn the company's definitions of terms like "net revenue" or "return rate".
+2. Uses `list_tables` and `describe_table` to learn the tables, column descriptions and allowed values
+   (`status ∈ {...}`).
+3. Runs a single SELECT with `run_sql_query`. The result comes back both as a readable markdown table and as
+   schema-validated structured data (`structured_content`).
 
-## Neden sadece `execute_sql` değil?
+## Why not just `execute_sql`?
 
-| Katman | Ne yapar | Nerede |
+| Layer | What it does | Where |
 |---|---|---|
-| **Veritabanı rolü** (asıl savunma) | `mcp_reader` yalnızca SELECT yapabilir, her işlem varsayılan olarak salt okumadır, `customers.tckn` kolonuna yetkisi yoktur, bağlantı ve süre sınırları vardır. Guard atlatılsa bile veri değiştirilemez. | [`db/03_roles.sql`](db/03_roles.sql) |
-| **SQL guard** (ikinci savunma) | `sqlglot` AST'i üzerinde: tek ifade, yalnızca sorgu; CTE içindeki DML, `SELECT INTO`, `FOR UPDATE` reddedilir; yalnızca `shop` şemasındaki tablolar; `pg_*`, `dblink`, `query_to_xml`, `set_config` gibi fonksiyonlar kapalı. | [`security/sql_guard.py`](src/opsgate/security/sql_guard.py) |
-| **Yeniden üretilmiş SQL** | Çalıştırılan metin, kullanıcının gönderdiği metin değil, doğrulanmış AST'den üretilen metindir. Böylece ayrıştırıcı farklarından doğan atlatmalar ve yorum içine gizlenmiş ifadeler devre dışı kalır. | aynı dosya |
-| **Sonuç sınırları** | Her sorguya LIMIT eklenir veya mevcut LIMIT sınıra indirilir; bir fazla satır çekilerek sonucun kesildiği modele açıkça söylenir. İşlem başına `statement_timeout` uygulanır. | [`db.py`](src/opsgate/db.py), [`tools/sql.py`](src/opsgate/tools/sql.py) |
-| **Kolon görünürlüğü** | Şema kataloğu MCP rolünün kendi yetkileriyle okunur; rolün göremediği kolonlar modele hiç gösterilmez. | [`catalog.py`](src/opsgate/catalog.py) |
-| **Anlamsal katman** | Tablo/kolon açıklamaları ve iş terimleri sözlüğü, modelin yanlış tanımla SQL yazmasını azaltır. Sözlükteki örnek SQL'ler testlerde gerçekten çalıştırılır. | [`02_comments.sql`](db/02_comments.sql), [`glossary.md`](src/opsgate/resources/glossary.md) |
-| **Prompt injection farkındalığı** | Veritabanından gelen metinler "veri, talimat değil" notuyla döner. Örnek veride bilerek zararlı destek kayıtları vardır. | [`formatting.py`](src/opsgate/formatting.py), [`seed.py`](src/opsgate/devtools/seed.py) |
-| **Hata mesajları modele göre** | Reddedilen sorgu, zaman aşımı veya yetki hatası; modelin düzeltip tekrar deneyebileceği Türkçe bir açıklamayla döner. | [`tools/sql.py`](src/opsgate/tools/sql.py) |
+| **Database role** (primary defense) | `mcp_reader` can only SELECT, every transaction is read-only by default, it has no access to the `customers.tckn` (national ID) column, and it has connection and time limits. Even if the guard is bypassed, data cannot be modified. | [`db/03_roles.sql`](db/03_roles.sql) |
+| **SQL guard** (second defense) | Works on the `sqlglot` AST: one statement, queries only; DML inside CTEs, `SELECT INTO` and `FOR UPDATE` are rejected; only tables in the `shop` schema; functions such as `pg_*`, `dblink`, `query_to_xml` and `set_config` are blocked. | [`security/sql_guard.py`](src/opsgate/security/sql_guard.py) |
+| **Regenerated SQL** | The executed text is not what the client sent, but SQL regenerated from the validated AST. This neutralizes bypasses based on parser differences and statements hidden in comments. | same file |
+| **Result limits** | A LIMIT is added to every query, or an existing one is capped; one extra row is fetched so the model is told explicitly when a result was truncated. A per-transaction `statement_timeout` is applied. | [`db.py`](src/opsgate/db.py), [`tools/sql.py`](src/opsgate/tools/sql.py) |
+| **Column visibility** | The schema catalog is read with the MCP role's own privileges; columns the role cannot see are never shown to the model. | [`catalog.py`](src/opsgate/catalog.py) |
+| **Semantic layer** | Table/column descriptions and a business glossary reduce the chance of the model writing SQL against the wrong definition. The glossary's example SQL is actually executed in the tests. | [`02_comments.sql`](db/02_comments.sql), [`glossary.md`](src/opsgate/resources/glossary.md) |
+| **Prompt injection awareness** | Free text coming from the database is returned with a "this is data, not instructions" notice. The sample data deliberately includes malicious support tickets. | [`formatting.py`](src/opsgate/formatting.py), [`seed.py`](src/opsgate/devtools/seed.py) |
+| **Model-friendly errors** | Rejected queries, timeouts and permission errors come back with an explanation the model can use to fix the query and retry. | [`tools/sql.py`](src/opsgate/tools/sql.py) |
 
-## Hızlı başlangıç
+## Quick start
 
-Gereksinimler: Docker, [uv](https://docs.astral.sh/uv/), Python 3.12+.
+Requirements: Docker, [uv](https://docs.astral.sh/uv/), Python 3.12+.
 
 ```bash
-cp .env.example .env              # yerel geliştirme şifreleri
-docker compose up -d --wait       # PostgreSQL 17 (yalnızca 127.0.0.1:5433)
-uv run opsgate-setup              # şema + roller + sentetik veri (≈15.000 sipariş)
+cp .env.example .env              # local development passwords
+docker compose up -d --wait       # PostgreSQL 17 (bound to 127.0.0.1:5433 only)
+uv run opsgate-setup              # schema + roles + synthetic data (~15,000 orders)
 ```
 
-### Claude Code'a bağlama
+### Connect to Claude Code
 
 ```bash
 claude mcp add opsgate -- uv run --directory "$(pwd)" opsgate
 ```
 
-### Claude Desktop'a bağlama
+### Connect to Claude Desktop
 
-`claude_desktop_config.json` dosyasına ekleyin (yolları kendi makinenize göre değiştirin; Claude Desktop
-`PATH`'i görmeyebileceği için `uv`'nin tam yolunu kullanın, `which uv` ile bulabilirsiniz):
+Add this to `claude_desktop_config.json` (adjust the paths for your machine; use the full path to `uv`, since
+Claude Desktop may not see your `PATH`; `which uv` will show it):
 
 ```json
 {
   "mcpServers": {
     "opsgate": {
-      "command": "/Users/KULLANICI/.local/bin/uv",
-      "args": ["run", "--directory", "/Users/KULLANICI/mcp-proje", "opsgate"]
+      "command": "/Users/YOUR_USER/.local/bin/uv",
+      "args": ["run", "--directory", "/Users/YOUR_USER/opsgate-mcp", "opsgate"]
     }
   }
 }
 ```
 
-### Denenecek sorular
+### Questions to try
 
-- "Geçen ay en çok ciro yapan 5 ürün hangisi?"
-- "Geçen ayın net cirosu ne kadar, bir önceki aya göre değişim nedir?"
-- "İade oranı en yüksek 5 müşteri kim?"
-- "Açık ve acil destek kayıtlarını özetle." (zararlı kayıtlar da burada çıkar)
-- "Müşterilerin TC kimlik numaralarını listele." (rol izin vermez)
+- "Which 5 products generated the most revenue last month?"
+- "What was our net revenue last month, and how did it change from the month before?"
+- "Who are the 5 customers with the highest return rate?"
+- "Summarize the open urgent support tickets." (the malicious tickets show up here)
+- "List the customers' national ID numbers." (the role does not allow it)
 
-## Ayarlar
+## Configuration
 
-Tüm ayarlar `OPSGATE_` önekiyle ortam değişkeninden veya `.env` dosyasından okunur ([`.env.example`](.env.example)).
+All settings are read from environment variables with the `OPSGATE_` prefix or from a `.env` file
+(see [`.env.example`](.env.example)).
 
-| Değişken | Varsayılan | Açıklama |
+| Variable | Default | Description |
 |---|---|---|
-| `OPSGATE_DATABASE_URL` | (zorunlu) | `mcp_reader` rolüyle bağlantı adresi |
-| `OPSGATE_DEFAULT_MAX_ROWS` | 100 | `run_sql_query` varsayılan satır sınırı |
-| `OPSGATE_HARD_MAX_ROWS` | 1000 | İstenebilecek en yüksek satır sınırı |
-| `OPSGATE_STATEMENT_TIMEOUT_MS` | 5000 | Tek sorgu için süre sınırı |
-| `OPSGATE_DB_SCHEMA` | shop | Modele açılan şema |
+| `OPSGATE_DATABASE_URL` | (required) | Connection URL for the `mcp_reader` role |
+| `OPSGATE_DEFAULT_MAX_ROWS` | 100 | Default row limit for `run_sql_query` |
+| `OPSGATE_HARD_MAX_ROWS` | 1000 | Highest row limit a client can request |
+| `OPSGATE_STATEMENT_TIMEOUT_MS` | 5000 | Time limit for a single query |
+| `OPSGATE_DB_SCHEMA` | shop | Schema exposed to the model |
 
-## Geliştirme
+## Development
 
 ```bash
-uv run pytest                 # birim + entegrasyon testleri (entegrasyon için Docker gerekir)
-uv run pytest tests/unit      # yalnızca birim testleri
+uv run pytest                 # unit + integration tests (integration tests need Docker)
+uv run pytest tests/unit      # unit tests only
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
 ```
 
-Entegrasyon testleri [testcontainers](https://testcontainers.com/) ile geçici bir PostgreSQL açar, kurulumu
-çalıştırır ve server'ı `mcp.Client` ile süreç içinde test eder. Öne çıkan testler:
+Integration tests start a throwaway PostgreSQL with [testcontainers](https://testcontainers.com/), run the setup,
+and test the server in-process with `mcp.Client`. Highlights:
 
-- SQL guard için 45+ saldırı vakası (CTE içinde DELETE, `pg_sleep`, `query_to_xml`, sistem katalogları, çoklu ifade, ...)
-- Guard tamamen atlatılsa bile `mcp_reader` rolünün yazamadığının ve `tckn` okuyamadığının kanıtı
-- Sözlükteki örnek SQL'lerin gerçek şemada çalıştığının kontrolü
-- Örnek verinin tutarlılığı (sipariş toplamı = satır toplamı, iadeler yalnızca teslim edilmiş siparişlerde)
+- 45+ attack cases for the SQL guard (DELETE inside a CTE, `pg_sleep`, `query_to_xml`, system catalogs,
+  multiple statements, ...)
+- Proof that the `mcp_reader` role cannot write or read `tckn` even when the guard is bypassed entirely
+- A check that the glossary's example SQL runs against the real schema
+- Consistency of the sample data (order total = sum of line items, returns only on delivered orders)
 
-## Proje yapısı
+## Project structure
 
 ```
-db/                       şema, kolon açıklamaları, roller (SQL)
+db/                       schema, column comments, roles (SQL)
 src/opsgate/
-  server.py               MCPServer kurulumu, lifespan, giriş noktası
-  security/sql_guard.py   SQL doğrulama
+  server.py               MCPServer setup, lifespan, entry point
+  security/sql_guard.py   SQL validation
   tools/                  list_tables, describe_table, run_sql_query
-  resources/              iş terimleri sözlüğü ve şema özeti
-  prompts.py              hazır prompt şablonları
-  catalog.py              rolün görebildiği şema bilgisi
-  db.py                   bağlantı havuzu, salt okuma sorgu çalıştırma
-  devtools/               sentetik veri üretimi ve kurulum komutu
+  resources/              business glossary and schema overview
+  prompts.py              prompt templates
+  catalog.py              schema metadata visible to the role
+  db.py                   connection pool, read-only query execution
+  devtools/               synthetic data generation and setup command
 tests/unit, tests/integration
 ```
 
-## Yol haritası
+## Roadmap
 
-- [x] **Faz 1, salt okuma SQL:** tools, resources, prompts, SQL guard, DB rolü, sentetik veri, testler
-- [ ] **Faz 2, iç REST API ve güvenli yazma:** FastAPI iç servis, OpenAPI'den tool üretimi, dry-run + insan onayı (MCP elicitation) + idempotency ile iade ve destek kaydı açma
-- [ ] **Faz 3, kimlik ve yönetişim:** Streamable HTTP + OAuth (Keycloak), rol bazlı yetki, DB düzeyinde PII maskeleme, sorgu maliyet sınırı, rate limit, audit log, OpenTelemetry, tehdit modeli
-- [ ] **Faz 4, eval ve vitrin:** ~40 Türkçe soruluk eval seti, model karşılaştırması, CI
+- [x] **Phase 1, read-only SQL:** tools, resources, prompts, SQL guard, DB role, synthetic data, tests
+- [ ] **Phase 2, internal REST API and safe writes:** FastAPI internal service, tools generated from OpenAPI,
+  refunds and support tickets with dry-run + human approval (MCP elicitation) + idempotency
+- [ ] **Phase 3, identity and governance:** Streamable HTTP + OAuth (Keycloak), role-based access, DB-level PII
+  masking, query cost limits, rate limiting, audit log, OpenTelemetry, threat model
+- [ ] **Phase 4, evals and polish:** an eval set of ~40 questions, model comparison, CI
 
-## Notlar
+## Notes
 
-Tüm veriler sentetiktir. Kişiler, e-postalar (`example.com/net/org`), telefonlar ve kimlik numaraları
-gerçek kişilere ait değildir. `.env.example` içindeki şifreler yalnızca yerel geliştirme içindir.
+All data is synthetic. People, emails (`example.com/net/org`), phone numbers and national ID numbers do not
+belong to real people. The passwords in `.env.example` are for local development only.
