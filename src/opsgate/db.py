@@ -1,4 +1,4 @@
-"""Veritabanı erişimi: bağlantı havuzu ve salt okuma sorgu çalıştırma."""
+"""Database access: connection pool and read-only query execution."""
 
 from __future__ import annotations
 
@@ -40,10 +40,10 @@ class QueryOutcome:
 
 
 async def run_readonly(pool: asyncpg.Pool, sql: str, *args: Any, timeout_ms: int) -> QueryOutcome:
-    """Sorguyu salt okuma işlemi içinde, işlem düzeyinde zaman aşımıyla çalıştırır.
+    """Runs the query inside a read-only transaction with a transaction-level timeout.
 
-    Rol zaten varsayılan olarak salt okumadır; burada işlemi ayrıca READ ONLY açmak,
-    rol ayarı yanlışlıkla değişse bile yazmayı engeller.
+    The role is already read-only by default; opening the transaction as READ ONLY as well
+    prevents writes even if the role setting is changed by mistake.
     """
     started = time.perf_counter()
     async with pool.acquire() as conn, conn.transaction(readonly=True):
@@ -57,15 +57,15 @@ async def run_readonly(pool: asyncpg.Pool, sql: str, *args: Any, timeout_ms: int
 
 
 def to_jsonable(value: Any) -> JsonValue:
-    """PostgreSQL değerlerini JSON'a ve LLM'e uygun sade tiplere çevirir."""
+    """Converts PostgreSQL values into plain, JSON-friendly types suitable for the LLM."""
     match value:
         case None | bool() | int() | float() | str():
             return value
         case Decimal():
             return int(value) if value == value.to_integral_value() else float(value)
         case dt.datetime() if value.tzinfo is not None:
-            # asyncpg timestamptz'yi UTC döndürür; SQL tarafındaki hesaplar (date_trunc vb.) ise
-            # oturum saat dilimindedir. Tutarlılık için LLM'e İstanbul saatiyle gösteriyoruz.
+            # asyncpg returns timestamptz in UTC, while SQL-side calculations (date_trunc etc.) use the
+            # session time zone. For consistency we show the LLM Istanbul time.
             return value.astimezone(DISPLAY_TZ).isoformat()
         case dt.datetime() | dt.date() | dt.time():
             return value.isoformat()
@@ -74,7 +74,7 @@ def to_jsonable(value: Any) -> JsonValue:
         case uuid.UUID():
             return str(value)
         case bytes() | bytearray() | memoryview():
-            return f"<ikili veri, {len(value)} bayt>"
+            return f"<binary data, {len(value)} bytes>"
         case list() | tuple():
             return [to_jsonable(v) for v in value]
         case dict():

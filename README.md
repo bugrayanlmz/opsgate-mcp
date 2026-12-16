@@ -6,8 +6,10 @@ Most "connect an LLM to your database" examples stop at `execute_sql(query)`. Op
 would actually need before using it: SQL validation, database-level permissions, protection of personal data,
 a business glossary, and (on the roadmap) human-approved write actions, RBAC, audit logging and evals.
 
-Example domain: a synthetic Turkish e-commerce company (customers, products, orders, payments, returns, support
-tickets). Schema comments, the glossary and error messages are in Turkish; you can ask questions in any language.
+Example domain: a synthetic e-commerce company based in Türkiye (customers, products, orders, payments, returns,
+support tickets). Everything the model sees (schema comments, glossary, tool descriptions, error messages) is in
+English, while the data stays local: Turkish customer names and cities, amounts in Turkish lira (TRY), the
+Europe/Istanbul time zone, and a national ID column (`tckn`) that is hidden from the model.
 
 > Status: **Phase 1 complete** (read-only SQL). See the [roadmap](#roadmap) for what comes next.
 

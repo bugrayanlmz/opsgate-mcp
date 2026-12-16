@@ -5,11 +5,11 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-opsgate_owner}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env dosyasında POSTGRES_PASSWORD tanımlayın}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-opsgate}
       TZ: Europe/Istanbul
     ports:
-      # Yalnızca localhost'a açılır
+      # Exposed on localhost only
       - "127.0.0.1:${OPSGATE_PG_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data

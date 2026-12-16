@@ -7,7 +7,7 @@ import pytest
 from opsgate.catalog import pretty_check
 from opsgate.db import to_jsonable
 from opsgate.devtools.seed import SeedConfig, fake_tckn, generate
-from opsgate.formatting import markdown_table, md_cell, tr_number
+from opsgate.formatting import fmt_number, markdown_table, md_cell
 
 
 @pytest.mark.parametrize(
@@ -18,7 +18,7 @@ from opsgate.formatting import markdown_table, md_cell, tr_number
             "status ∈ {pending, shipped, delivered}",
         ),
         ("CHECK ((quantity > 0))", "CHECK ((quantity > 0))"),
-        ("CHECK ((segment = ANY (ARRAY['bireysel'::text, 'kurumsal'::text])))", "segment ∈ {bireysel, kurumsal}"),
+        ("CHECK ((segment = ANY (ARRAY['individual'::text, 'corporate'::text])))", "segment ∈ {individual, corporate}"),
     ],
 )
 def test_pretty_check(definition: str, expected: str) -> None:
@@ -31,21 +31,21 @@ def test_to_jsonable() -> None:
     assert to_jsonable(dt.date(2026, 1, 2)) == "2026-01-02"
     assert to_jsonable(dt.datetime(2026, 1, 2, 9, 0, tzinfo=dt.UTC)) == "2026-01-02T12:00:00+03:00"
     assert to_jsonable(uuid.UUID(int=0)) == "00000000-0000-0000-0000-000000000000"
-    assert to_jsonable(b"abc") == "<ikili veri, 3 bayt>"
+    assert to_jsonable(b"abc") == "<binary data, 3 bytes>"
     assert to_jsonable([Decimal(1), None]) == [1, None]
 
 
 def test_markdown_table_escapes_and_truncates() -> None:
-    table = markdown_table(["a", "b"], [["x|y", "satır\nsonu"], [None, "z" * 200]], max_cell=10)
+    table = markdown_table(["a", "b"], [["x|y", "line\nbreak"], [None, "z" * 200]], max_cell=10)
     assert "x\\|y" in table
-    assert "satır sonu" in table
+    assert "line break" in table
     assert "∅" in table
     assert "zzzzzzzzz…" in table
-    assert md_cell("kısa") == "kısa"
+    assert md_cell("short") == "short"
 
 
-def test_tr_number() -> None:
-    assert tr_number(15000) == "15.000"
+def test_fmt_number() -> None:
+    assert fmt_number(15000) == "15,000"
 
 
 def test_fake_tckn_passes_checksum() -> None:

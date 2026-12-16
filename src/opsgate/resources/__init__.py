@@ -1,4 +1,4 @@
-"""MCP resource'ları: iş terimleri sözlüğü ve şema özeti."""
+"""MCP resources: business glossary and schema overview."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from importlib.resources import files
 from mcp.server.mcpserver import MCPServer
 
 from opsgate.catalog import Catalog
-from opsgate.formatting import tr_number
+from opsgate.formatting import fmt_number
 from opsgate.runtime import Runtime
 
 
@@ -17,31 +17,31 @@ def load_glossary() -> str:
 
 def render_overview(catalog: Catalog) -> str:
     lines = [
-        f"# '{catalog.schema}' şeması",
+        f"# Schema '{catalog.schema}'",
         "",
-        "Tablolar, kolonlar ve ilişkiler. Ayrıntı ve izinli değerler için describe_table tool'unu kullanın.",
+        "Tables, columns and relationships. Use the describe_table tool for details and allowed values.",
     ]
     for t in catalog.tables.values():
-        lines += ["", f"## {t.name} (~{tr_number(t.approx_rows)} satır)"]
+        lines += ["", f"## {t.name} (~{fmt_number(t.approx_rows)} rows)"]
         if t.description:
             lines.append(t.description)
-        lines.append("Kolonlar: " + ", ".join(f"{c.name} ({c.data_type})" for c in t.columns))
+        lines.append("Columns: " + ", ".join(f"{c.name} ({c.data_type})" for c in t.columns))
         if t.foreign_keys:
             lines.append(
-                "İlişkiler: " + "; ".join(f"{f.column} → {f.ref_table}.{f.ref_column}" for f in t.foreign_keys)
+                "Relationships: " + "; ".join(f"{f.column} → {f.ref_table}.{f.ref_column}" for f in t.foreign_keys)
             )
     return "\n".join(lines) + "\n"
 
 
 def register(server: MCPServer[Runtime], runtime: Runtime) -> None:
-    # Statik resource'lar Context almaz; çalışma zamanı nesnesine closure ile erişiyoruz.
+    # Static resources do not receive a Context; we reach the runtime through a closure.
 
     @server.resource(
         "glossary://terms",
         name="glossary",
-        title="İş terimleri sözlüğü",
-        description="Ciro, net ciro, aktif müşteri, iade oranı gibi terimlerin şirket tanımları ve örnek SQL. "
-        "Bu terimlerle ilgili bir soruyu cevaplamadan önce okuyun.",
+        title="Business glossary",
+        description="The company's definitions of terms such as revenue, net revenue, active customer and return rate, "
+        "with example SQL. Read it before answering a question that uses these terms.",
         mime_type="text/markdown",
     )
     def glossary() -> str:
@@ -50,8 +50,8 @@ def register(server: MCPServer[Runtime], runtime: Runtime) -> None:
     @server.resource(
         "schema://overview",
         name="schema-overview",
-        title="Şema özeti",
-        description="Tüm tabloların kolonları ve ilişkileri, tek sayfada.",
+        title="Schema overview",
+        description="Columns and relationships of every table, on one page.",
         mime_type="text/markdown",
     )
     def schema_overview() -> str:

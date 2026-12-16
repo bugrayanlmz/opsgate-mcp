@@ -10,7 +10,7 @@ from pydantic import Field
 
 from opsgate.catalog import TableInfo
 from opsgate.db import quote_ident, run_readonly
-from opsgate.formatting import DATA_NOTICE, markdown_table, md_cell, tool_result, tr_number
+from opsgate.formatting import DATA_NOTICE, fmt_number, markdown_table, md_cell, tool_result
 from opsgate.models import ColumnModel, ForeignKeyModel, TableDescription, TableList, TableSummary
 from opsgate.runtime import Runtime, runtime_of
 
@@ -23,24 +23,24 @@ async def list_tables(ctx: Context[Runtime]) -> Annotated[CallToolResult, TableL
     tables = [
         TableSummary(name=t.name, description=t.description, approx_rows=t.approx_rows) for t in catalog.tables.values()
     ]
-    rows = [[t.name, t.description or "", f"~{tr_number(t.approx_rows)}"] for t in tables]
+    rows = [[t.name, t.description or "", f"~{fmt_number(t.approx_rows)}"] for t in tables]
     text = (
-        f"'{catalog.schema}' şemasında sorgulanabilir {len(tables)} tablo:\n\n"
-        + markdown_table(["tablo", "açıklama", "satır"], rows, max_cell=200)
-        + "\n\nKolonlar ve izinli değerler için describe_table kullanın."
+        f"{len(tables)} queryable tables in schema '{catalog.schema}':\n\n"
+        + markdown_table(["table", "description", "rows"], rows, max_cell=200)
+        + "\n\nUse describe_table for columns and allowed values."
     )
     return tool_result(text, TableList(schema_name=catalog.schema, tables=tables))
 
 
 async def describe_table(
-    table: Annotated[str, Field(description="Tablo adı, ör. 'orders' veya 'shop.orders'.")],
+    table: Annotated[str, Field(description="Table name, e.g. 'orders' or 'shop.orders'.")],
     ctx: Context[Runtime],
 ) -> Annotated[CallToolResult, TableDescription]:
     rt = runtime_of(ctx)
     info = rt.schema.get(table)
     if info is None:
         available = ", ".join(rt.schema.tables)
-        raise ToolError(f"'{table}' adında erişilebilir bir tablo yok. Mevcut tablolar: {available}.")
+        raise ToolError(f"No accessible table named '{table}'. Available tables: {available}.")
 
     samples = await _sample_rows(rt, info)
     result = TableDescription(
@@ -63,7 +63,7 @@ async def _sample_rows(rt: Runtime, info: TableInfo) -> list[dict[str, object]]:
     try:
         outcome = await run_readonly(rt.db, sql, timeout_ms=rt.settings.statement_timeout_ms)
     except asyncpg.PostgresError:
-        return []  # örnek satırlar olmazsa da açıklama işe yarar
+        return []  # the description is still useful without sample rows
     return [
         {
             col: (md_cell(v, SAMPLE_CELL_LEN) if isinstance(v, str) else v)
@@ -74,24 +74,24 @@ async def _sample_rows(rt: Runtime, info: TableInfo) -> list[dict[str, object]]:
 
 
 def _render(info: TableInfo, samples: list[dict[str, object]]) -> str:
-    parts = [f"## {info.name}", info.description or "(açıklama yok)", f"Yaklaşık {tr_number(info.approx_rows)} satır."]
+    parts = [f"## {info.name}", info.description or "(no description)", f"About {fmt_number(info.approx_rows)} rows."]
     parts.append(
         markdown_table(
-            ["kolon", "tip", "boş olabilir", "açıklama"],
-            [[c.name, c.data_type, "evet" if c.nullable else "hayır", c.description or ""] for c in info.columns],
+            ["column", "type", "nullable", "description"],
+            [[c.name, c.data_type, "yes" if c.nullable else "no", c.description or ""] for c in info.columns],
             max_cell=200,
         )
     )
     if info.foreign_keys:
         parts.append(
-            "**İlişkiler:** " + "; ".join(f"{f.column} → {f.ref_table}.{f.ref_column}" for f in info.foreign_keys)
+            "**Relationships:** " + "; ".join(f"{f.column} → {f.ref_table}.{f.ref_column}" for f in info.foreign_keys)
         )
     if info.constraints:
-        parts.append("**Kısıtlar / izinli değerler:**\n" + "\n".join(f"- {c}" for c in info.constraints))
+        parts.append("**Constraints / allowed values:**\n" + "\n".join(f"- {c}" for c in info.constraints))
     if samples:
         columns = list(samples[0].keys())
         parts.append(
-            f"**Örnek satırlar** ({DATA_NOTICE.lower()})\n\n"
+            f"**Sample rows** ({DATA_NOTICE[0].lower() + DATA_NOTICE[1:]})\n\n"
             + markdown_table(columns, [list(s.values()) for s in samples], max_cell=SAMPLE_CELL_LEN)
         )
     return "\n\n".join(parts)
@@ -101,15 +101,15 @@ def register(server: MCPServer[Runtime]) -> None:
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True)
     server.add_tool(
         list_tables,
-        title="Tabloları listele",
-        description="Sorgulanabilir tabloları açıklamaları ve yaklaşık satır sayılarıyla listeler. "
-        "Veri sorusu geldiğinde ilk adım olarak kullanın.",
+        title="List tables",
+        description="Lists the queryable tables with their descriptions and approximate row counts. "
+        "Use it as the first step for any data question.",
         annotations=read_only,
     )
     server.add_tool(
         describe_table,
-        title="Tabloyu açıkla",
-        description="Bir tablonun kolonlarını, tiplerini, açıklamalarını, ilişkilerini, izinli değerlerini "
-        "(ör. status ∈ {...}) ve 3 örnek satırını döndürür. SQL yazmadan önce ilgili tablolar için kullanın.",
+        title="Describe table",
+        description="Returns a table's columns, types, descriptions, relationships, allowed values "
+        "(e.g. status ∈ {...}) and 3 sample rows. Use it on the relevant tables before writing SQL.",
         annotations=read_only,
     )

@@ -18,55 +18,55 @@ from opsgate.security.sql_guard import SqlRejected
 log = logging.getLogger(__name__)
 
 RUN_SQL_DESCRIPTION = """\
-Şirket veritabanında tek bir salt okuma SELECT sorgusu çalıştırır (PostgreSQL).
+Runs a single read-only SELECT query against the company database (PostgreSQL).
 
-Ne zaman: list_tables ve describe_table ile tabloları/kolonları öğrendikten sonra,
-soruyu cevaplamak için veri gerektiğinde.
-Kurallar:
-- Yalnızca tek bir SELECT. WITH (CTE), JOIN, alt sorgu ve window fonksiyonları serbest.
-  INSERT/UPDATE/DELETE/DDL reddedilir.
-- Yalnızca shop şemasındaki tablolar. Sistem katalogları ve pg_* fonksiyonları kapalı.
-- Sonuç en fazla max_rows satırdır. Ham satır listelemek yerine GROUP BY ile toplulaştırın.
-- SELECT * yerine gereken kolonları yazın; bazı kişisel veri kolonları kapalıdır.
-- Ciro, aktif müşteri, iade oranı gibi terimlerin şirket tanımı glossary://terms kaynağındadır.
-Zaman dilimi Europe/Istanbul, tutarlar TL'dir.\
+When: after learning the tables and columns with list_tables and describe_table,
+whenever data is needed to answer the question.
+Rules:
+- A single SELECT only. WITH (CTEs), JOINs, subqueries and window functions are fine.
+  INSERT/UPDATE/DELETE/DDL are rejected.
+- Only tables in the shop schema. System catalogs and pg_* functions are blocked.
+- The result has at most max_rows rows. Aggregate with GROUP BY instead of listing raw rows.
+- List the columns you need instead of SELECT *; some personal data columns are hidden.
+- The company's definitions of terms like revenue, active customer and return rate are in glossary://terms.
+Time zone is Europe/Istanbul; amounts are in Turkish lira (TRY).\
 """
 
 
 async def run_sql_query(
-    sql: Annotated[str, Field(description="Çalıştırılacak tek SELECT sorgusu (PostgreSQL sözdizimi).")],
+    sql: Annotated[str, Field(description="The single SELECT query to run (PostgreSQL syntax).")],
     ctx: Context[Runtime],
     max_rows: Annotated[
         int | None,
-        Field(ge=1, description="Döndürülecek en fazla satır (varsayılan 100, üst sınır 1000)."),
+        Field(ge=1, description="Maximum rows to return (default 100, upper limit 1000)."),
     ] = None,
 ) -> Annotated[CallToolResult, QueryResult]:
     rt = runtime_of(ctx)
     try:
         query = rt.sql_guard.check(sql, max_rows=max_rows or rt.settings.default_max_rows)
     except SqlRejected as e:
-        log.info("SQL reddedildi: %s", e)
-        raise ToolError(f"Sorgu reddedildi: {e}") from e
+        log.info("SQL rejected: %s", e)
+        raise ToolError(f"Query rejected: {e}") from e
 
     try:
         outcome = await run_readonly(rt.db, query.sql, timeout_ms=rt.settings.statement_timeout_ms)
     except asyncpg.QueryCanceledError as e:
         raise ToolError(
-            f"Sorgu {rt.settings.statement_timeout_ms} ms süre sınırını aştı. "
-            "Tarih aralığını daraltın, filtre ekleyin veya toplulaştırın."
+            f"The query exceeded the {rt.settings.statement_timeout_ms} ms time limit. "
+            "Narrow the date range, add filters or aggregate."
         ) from e
     except asyncpg.InsufficientPrivilegeError as e:
         raise ToolError(
-            f"Yetki hatası: {e}. Bazı kişisel veri kolonları (ör. customers.tckn) bu role kapalıdır; "
-            "SELECT * yerine describe_table'da listelenen kolonları açıkça yazın."
+            f"Permission error: {e}. Some personal data columns (e.g. customers.tckn) are hidden from this role; "
+            "instead of SELECT *, list the columns shown by describe_table explicitly."
         ) from e
     except (asyncpg.UndefinedColumnError, asyncpg.UndefinedTableError) as e:
-        raise ToolError(f"PostgreSQL hatası: {e}. Doğru adlar için describe_table kullanın.") from e
+        raise ToolError(f"PostgreSQL error: {e}. Use describe_table for the correct names.") from e
     except asyncpg.PostgresError as e:
         hint = getattr(e, "hint", None)
-        raise ToolError(f"PostgreSQL hatası: {e}." + (f" İpucu: {hint}" if hint else "")) from e
+        raise ToolError(f"PostgreSQL error: {e}." + (f" Hint: {hint}" if hint else "")) from e
     except (OSError, asyncpg.InterfaceError) as e:
-        raise ToolError("Veritabanına şu anda ulaşılamıyor.") from e
+        raise ToolError("The database is unreachable right now.") from e
 
     truncated = len(outcome.rows) > query.max_rows
     rows = outcome.rows[: query.max_rows]
@@ -79,14 +79,13 @@ async def run_sql_query(
         duration_ms=outcome.duration_ms,
     )
 
-    summary = f"{len(rows)} satır ({outcome.duration_ms} ms)."
+    summary = f"{len(rows)} rows ({outcome.duration_ms} ms)."
     if truncated:
         summary += (
-            f" Sonuç {query.max_rows} satırda kesildi; daha fazla satır var. "
-            "Toplulaştırın, filtreleyin veya max_rows'u artırın."
+            f" The result was cut at {query.max_rows} rows; more rows exist. Aggregate, filter or increase max_rows."
         )
     text = "\n\n".join(
-        [summary, DATA_NOTICE, markdown_table(outcome.columns, rows), f"Çalıştırılan SQL:\n```sql\n{query.sql}\n```"]
+        [summary, DATA_NOTICE, markdown_table(outcome.columns, rows), f"Executed SQL:\n```sql\n{query.sql}\n```"]
     )
     return tool_result(text, result)
 
@@ -94,7 +93,7 @@ async def run_sql_query(
 def register(server: MCPServer[Runtime]) -> None:
     server.add_tool(
         run_sql_query,
-        title="SQL sorgusu çalıştır (salt okuma)",
+        title="Run SQL query (read-only)",
         description=RUN_SQL_DESCRIPTION,
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True),
     )

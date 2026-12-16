@@ -1,3 +1,3 @@
-"""OpsGate: iç SQL + REST sistemlerini LLM'lere güvenli açan MCP server."""
+"""OpsGate: an MCP server that safely exposes internal SQL + REST systems to LLMs."""
 
 __version__ = "0.1.0"

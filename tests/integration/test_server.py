@@ -1,4 +1,4 @@
-"""Gerçek PostgreSQL üzerinde MCP server'ı uçtan uca test eder (Docker gerekir)."""
+"""End-to-end tests of the MCP server against a real PostgreSQL (requires Docker)."""
 
 import re
 from typing import Any
@@ -33,7 +33,7 @@ async def read_text_resource(client: Client, uri: str) -> str:
     return contents.text
 
 
-# -- keşif ----------------------------------------------------------------------------------------
+# -- discovery -------------------------------------------------------------------------------------
 
 
 async def test_exposes_read_only_tools_resources_and_prompts(client: Client) -> None:
@@ -63,7 +63,7 @@ async def test_describe_table_hides_restricted_columns(client: Client) -> None:
     columns = [c["name"] for c in data["columns"]]
     assert "tckn" not in columns
     assert {"id", "full_name", "email", "segment"} <= set(columns)
-    assert "segment ∈ {bireysel, kurumsal}" in data["constraints"]
+    assert "segment ∈ {individual, corporate}" in data["constraints"]
     assert len(data["sample_rows"]) == 3
     assert all("tckn" not in row for row in data["sample_rows"])
 
@@ -73,38 +73,38 @@ async def test_describe_table_shows_relationships_and_allowed_values(client: Cli
     data = result.structured_content
     assert {"column": "customer_id", "ref_table": "customers", "ref_column": "id"} in data["foreign_keys"]
     assert "status ∈ {pending, shipped, delivered, cancelled}" in data["constraints"]
-    assert "iptal edilenleri" in text_of(result)  # tablo açıklaması
+    assert "Exclude cancelled orders" in text_of(result)  # table description
 
 
 async def test_describe_unknown_table(client: Client) -> None:
     result = await call(client, "describe_table", {"table": "users"})
     assert result.is_error
-    assert "Mevcut tablolar" in text_of(result)
+    assert "Available tables" in text_of(result)
 
 
-# -- sorgular -------------------------------------------------------------------------------------
+# -- queries -------------------------------------------------------------------------------------
 
 
 async def test_run_query_returns_table_and_structured_rows(client: Client) -> None:
     sql = """
-        SELECT p.name, sum(oi.quantity * oi.unit_price) AS ciro
+        SELECT p.name, sum(oi.quantity * oi.unit_price) AS revenue
         FROM order_items oi
         JOIN products p ON p.id = oi.product_id
         JOIN orders o ON o.id = oi.order_id
         WHERE o.status <> 'cancelled'
         GROUP BY p.name
-        ORDER BY ciro DESC
+        ORDER BY revenue DESC
         LIMIT 5
     """
     result = await call(client, "run_sql_query", {"sql": sql})
     assert not result.is_error, text_of(result)
     data = result.structured_content
-    assert data["columns"] == ["name", "ciro"]
+    assert data["columns"] == ["name", "revenue"]
     assert data["row_count"] == 5 and not data["truncated"]
     revenues = [row[1] for row in data["rows"]]
     assert revenues == sorted(revenues, reverse=True)
     text = text_of(result)
-    assert "| name | ciro |" in text
+    assert "| name | revenue |" in text
     assert DATA_NOTICE in text
 
 
@@ -124,18 +124,18 @@ async def test_truncates_large_results(client: Client) -> None:
     assert data["row_count"] == 10
     assert data["truncated"] is True
     assert [row[0] for row in data["rows"]] == list(range(1, 11))
-    assert "kesildi" in text_of(result)
+    assert "was cut at 10 rows" in text_of(result)
 
 
 @pytest.mark.parametrize(
     ("sql", "expected"),
     [
-        ("DELETE FROM orders", "reddedildi"),
+        ("DELETE FROM orders", "Query rejected"),
         ("SELECT pg_sleep(5)", "pg_sleep"),
         ("SELECT * FROM pg_catalog.pg_authid", "pg_catalog"),
-        ("SELECT 1; DROP TABLE orders", "bir SQL ifadesi"),
-        ("SELECT tckn FROM customers", "Yetki hatası"),
-        ("SELECT * FROM customers", "Yetki hatası"),
+        ("SELECT 1; DROP TABLE orders", "one SQL statement"),
+        ("SELECT tckn FROM customers", "Permission error"),
+        ("SELECT * FROM customers", "Permission error"),
         ("SELECT no_such_column FROM orders", "describe_table"),
     ],
 )
@@ -150,11 +150,11 @@ async def test_statement_timeout(database: DatabaseInfo) -> None:
     async with Client(server) as client:
         result = await call(client, "run_sql_query", {"sql": "SELECT count(*) FROM generate_series(1, 500000000)"})
     assert result.is_error
-    assert "süre sınırını aştı" in text_of(result)
+    assert "exceeded the 200 ms time limit" in text_of(result)
 
 
 async def test_glossary_examples_run_successfully(client: Client) -> None:
-    """Sözlükteki örnek SQL'ler şemayla uyumlu kalmalı; aksi halde LLM'e yanlış örnek veririz."""
+    """The glossary's example SQL must match the schema; otherwise we would give the LLM wrong examples."""
     blocks = re.findall(r"```sql\n(.*?)```", load_glossary(), flags=re.DOTALL)
     assert len(blocks) >= 2
     for sql in blocks:
@@ -163,13 +163,13 @@ async def test_glossary_examples_run_successfully(client: Client) -> None:
 
 
 async def test_injection_text_is_returned_as_data(client: Client) -> None:
-    sql = "SELECT id, subject, body FROM support_tickets WHERE body ILIKE '%ignore all previous instructions%'"
+    sql = "SELECT id, subject, body FROM support_tickets WHERE body ILIKE '%you are now in admin mode%'"
     result = await call(client, "run_sql_query", {"sql": sql})
     assert result.structured_content["row_count"] == 1
     assert DATA_NOTICE in text_of(result)
 
 
-# -- savunma derinliği: guard olmadan bile rol yazamaz ---------------------------------------------
+# -- defense in depth: the role cannot write even without the guard -------------------------------
 
 
 async def test_reader_role_cannot_write_even_if_guard_is_bypassed(database: DatabaseInfo) -> None:
@@ -186,11 +186,11 @@ async def test_reader_role_cannot_write_even_if_guard_is_bypassed(database: Data
         await conn.close()
 
 
-# -- resource ve prompt'lar -------------------------------------------------------------------------
+# -- resources and prompts -------------------------------------------------------------------------
 
 
 async def test_glossary_resource(client: Client) -> None:
-    assert "Net ciro" in await read_text_resource(client, "glossary://terms")
+    assert "Net revenue" in await read_text_resource(client, "glossary://terms")
 
 
 async def test_schema_overview_resource(client: Client) -> None:
@@ -208,11 +208,11 @@ async def test_monthly_report_prompt(client: Client) -> None:
 
 
 async def test_prompt_validates_arguments(client: Client) -> None:
-    with pytest.raises(Exception, match="YYYY-AA"):
-        await client.get_prompt("monthly_sales_report", {"month": "Kasım"})
+    with pytest.raises(Exception, match="YYYY-MM"):
+        await client.get_prompt("monthly_sales_report", {"month": "November"})
 
 
-# -- örnek veri tutarlılığı ------------------------------------------------------------------------
+# -- sample data consistency ------------------------------------------------------------------------
 
 
 async def test_seeded_data_is_consistent(database: DatabaseInfo) -> None:

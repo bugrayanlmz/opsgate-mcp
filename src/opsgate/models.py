@@ -1,4 +1,4 @@
-"""Tool'ların structured output şemaları."""
+"""Structured output schemas for the tools."""
 
 from typing import Any
 
@@ -6,11 +6,11 @@ from pydantic import BaseModel, Field
 
 
 class QueryResult(BaseModel):
-    sql: str = Field(description="Gerçekte çalıştırılan SQL (doğrulanmış ve LIMIT uygulanmış).")
+    sql: str = Field(description="The SQL that was actually executed (validated, with LIMIT applied).")
     columns: list[str]
     rows: list[list[Any]]
-    row_count: int = Field(description="Döndürülen satır sayısı.")
-    truncated: bool = Field(description="True ise sonuç max_rows'ta kesildi; daha fazla satır var.")
+    row_count: int = Field(description="Number of rows returned.")
+    truncated: bool = Field(description="If true, the result was cut at max_rows and more rows exist.")
     duration_ms: int
 
 
@@ -44,5 +44,5 @@ class TableDescription(BaseModel):
     approx_rows: int
     columns: list[ColumnModel]
     foreign_keys: list[ForeignKeyModel]
-    constraints: list[str] = Field(description="CHECK kısıtları; çoğunlukla kolonların izinli değerleri.")
+    constraints: list[str] = Field(description="CHECK constraints; mostly the allowed values of columns.")
     sample_rows: list[dict[str, Any]]

@@ -1,4 +1,4 @@
-"""Server ömrü boyunca paylaşılan nesneler (bağlantı havuzu, katalog, guard)."""
+"""Objects shared for the lifetime of the server (connection pool, catalog, guard)."""
 
 from __future__ import annotations
 
@@ -22,19 +22,19 @@ class Runtime:
     @property
     def db(self) -> asyncpg.Pool:
         if self.pool is None:
-            raise RuntimeError("Veritabanı havuzu hazır değil (server başlatılmadı).")
+            raise RuntimeError("Database pool is not ready (server not started).")
         return self.pool
 
     @property
     def schema(self) -> Catalog:
         if self.catalog is None:
-            raise RuntimeError("Şema kataloğu hazır değil (server başlatılmadı).")
+            raise RuntimeError("Schema catalog is not ready (server not started).")
         return self.catalog
 
     @property
     def sql_guard(self) -> SqlGuard:
         if self.guard is None:
-            raise RuntimeError("SQL guard hazır değil (server başlatılmadı).")
+            raise RuntimeError("SQL guard is not ready (server not started).")
         return self.guard
 
 

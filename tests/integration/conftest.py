@@ -38,7 +38,7 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="session")
 def database() -> Iterator[DatabaseInfo]:
     if not _docker_available():
-        pytest.skip("Docker çalışmıyor; entegrasyon testleri atlandı.")
+        pytest.skip("Docker is not running; integration tests skipped.")
     from testcontainers.community.postgres import PostgresContainer
 
     with PostgresContainer(

@@ -1,8 +1,8 @@
-"""Şema bilgisi: hangi tablolar var, hangi kolonlar MCP rolüne açık, açıklamaları ne.
+"""Schema metadata: which tables exist, which columns the MCP role can see, and their descriptions.
 
-Katalog, server açılırken bir kez ve MCP rolünün kendi yetkileriyle okunur.
-Rolün göremediği kolonlar (ör. customers.tckn) katalogda hiç yer almaz,
-yani LLM bu kolonların varlığından bile haberdar olmaz.
+The catalog is read once at server startup, with the MCP role's own privileges.
+Columns the role cannot see (e.g. customers.tckn) never appear in the catalog,
+so the LLM does not even know they exist.
 """
 
 from __future__ import annotations

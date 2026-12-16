@@ -1,13 +1,13 @@
-"""LLM'in yazdığı SQL'i çalıştırmadan önce doğrulayan katman.
+"""Validates SQL written by the LLM before it is executed.
 
-Bu modül ikinci savunma hattıdır. Birincisi veritabanı rolüdür (`mcp_reader`):
-salt okuma işlemi, kolon düzeyinde yetki ve zaman aşımı. Guard atlatılsa bile
-rol veri değiştiremez. Guard'ın görevi, zararlı ya da kapsam dışı sorguları
-veritabanına hiç ulaşmadan, LLM'in düzeltebileceği açık bir mesajla reddetmektir.
+This module is the second line of defense. The first is the database role (`mcp_reader`):
+read-only transactions, column-level privileges and timeouts. Even if the guard is bypassed,
+the role cannot modify data. The guard's job is to reject harmful or out-of-scope queries
+before they reach the database, with a clear message the LLM can act on.
 
-Önemli tasarım kararı: çalıştırılan SQL, kullanıcının gönderdiği metin değil,
-doğrulanmış AST'den yeniden üretilen metindir. Böylece sqlglot ile PostgreSQL'in
-aynı metni farklı yorumlamasından doğabilecek atlatmalar kapanır.
+Key design decision: the executed SQL is not the text the client sent, but text regenerated
+from the validated AST. This closes bypasses that could arise from sqlglot and PostgreSQL
+interpreting the same text differently.
 """
 
 from __future__ import annotations
@@ -21,15 +21,15 @@ from sqlglot.errors import ParseError, TokenError
 
 
 class SqlRejected(ValueError):
-    """Sorgu güvenlik kurallarına uymuyor. Mesaj LLM'e olduğu gibi gösterilir."""
+    """The query violates the safety rules. The message is shown to the LLM as is."""
 
 
 def _expression_types(names: Iterable[str]) -> tuple[type[exp.Expr], ...]:
-    # sqlglot sürümleri arasında sınıf adları değişebildiği için var olanları topla.
+    # Class names can change between sqlglot versions, so collect only the ones that exist.
     return tuple(getattr(exp, name) for name in names if isinstance(getattr(exp, name, None), type))
 
 
-# Sorgunun herhangi bir yerinde (ör. CTE içinde) görülürse reddedilen düğümler.
+# Nodes that cause a rejection anywhere in the query (e.g. inside a CTE).
 _FORBIDDEN_NODES = _expression_types(
     [
         "Insert", "Update", "Delete", "Merge", "Create", "Drop", "Alter", "AlterTable",
@@ -39,11 +39,11 @@ _FORBIDDEN_NODES = _expression_types(
 )  # fmt: skip
 
 _FORBIDDEN_NODE_MESSAGES = {
-    "Into": "SELECT ... INTO tablo oluşturur; izin verilmez.",
-    "Lock": "FOR UPDATE/SHARE gibi satır kilitleri kullanılamaz.",
+    "Into": "SELECT ... INTO creates a table and is not allowed.",
+    "Lock": "Row locks such as FOR UPDATE/SHARE are not allowed.",
 }
 
-# Sunucu durumunu okuyan/değiştiren, dosya sistemine erişen veya metinden SQL çalıştıran fonksiyonlar.
+# Functions that read/change server state, touch the file system or execute SQL from text.
 _DENIED_FUNCTION_PREFIXES = (
     "pg_", "lo_", "dblink", "query_to_", "table_to_", "cursor_to_", "schema_to_", "database_to_",
 )  # fmt: skip
@@ -54,14 +54,14 @@ _DENIED_FUNCTIONS = frozenset(
 
 @dataclass(frozen=True)
 class GuardedQuery:
-    """Doğrulanmış ve çalıştırılmaya hazır sorgu."""
+    """A validated query, ready to run."""
 
     sql: str
-    """AST'den üretilmiş, LIMIT uygulanmış SQL. Çalıştırılacak olan budur."""
+    """SQL generated from the AST with LIMIT applied. This is what gets executed."""
     tables: frozenset[str]
-    """Sorgunun okuduğu tablolar (CTE adları hariç)."""
+    """Tables the query reads (CTE names excluded)."""
     max_rows: int
-    """İstemciye döndürülecek en fazla satır."""
+    """Maximum rows to return to the client."""
 
 
 class SqlGuard:
@@ -72,32 +72,32 @@ class SqlGuard:
 
     def check(self, sql: str, *, max_rows: int) -> GuardedQuery:
         if not sql or not sql.strip():
-            raise SqlRejected("Boş sorgu.")
+            raise SqlRejected("Empty query.")
         max_rows = max(1, min(max_rows, self.hard_max_rows))
 
         tree = self._parse_single(sql)
         if not isinstance(tree, exp.Query):
             kind = type(tree).__name__.upper()
-            raise SqlRejected(f"Yalnızca SELECT sorgularına izin verilir (gönderilen: {kind}).")
+            raise SqlRejected(f"Only SELECT queries are allowed (received: {kind}).")
 
         self._reject_forbidden_nodes(tree)
         self._reject_denied_functions(tree)
         tables = self._check_tables(tree)
         tree = self._apply_limit(tree, fetch_limit=max_rows + 1)
 
-        # comments=False: yorumlar çalıştırılan metne taşınmaz (gizli içerik ve log kirliliği olmasın).
+        # comments=False: comments are not carried into the executed text (no hidden content, no log noise).
         return GuardedQuery(sql=tree.sql(dialect="postgres", comments=False), tables=tables, max_rows=max_rows)
 
-    # -- adımlar ---------------------------------------------------------------------------------------
+    # -- steps ---------------------------------------------------------------------------------------
 
     @staticmethod
     def _parse_single(sql: str) -> exp.Expr:
         try:
             statements = [s for s in sqlglot.parse(sql, read="postgres") if s is not None]
         except (ParseError, TokenError) as e:
-            raise SqlRejected(f"SQL ayrıştırılamadı: {_first_line(str(e))}") from e
+            raise SqlRejected(f"Could not parse SQL: {_first_line(str(e))}") from e
         if len(statements) != 1:
-            raise SqlRejected(f"Tek seferde yalnızca bir SQL ifadesi çalıştırılabilir ({len(statements)} bulundu).")
+            raise SqlRejected(f"Only one SQL statement can be run at a time ({len(statements)} found).")
         return statements[0]
 
     @staticmethod
@@ -106,7 +106,7 @@ class SqlGuard:
             name = type(node).__name__
             raise SqlRejected(
                 _FORBIDDEN_NODE_MESSAGES.get(name)
-                or f"Sorgu izin verilmeyen bir işlem içeriyor ({name.upper()}). Yalnızca okuma yapılabilir."
+                or f"The query contains a disallowed operation ({name.upper()}). Only reads are allowed."
             )
 
     @staticmethod
@@ -114,38 +114,38 @@ class SqlGuard:
         for func in tree.find_all(exp.Func):
             for name in _function_names(func):
                 if name in _DENIED_FUNCTIONS or name.startswith(_DENIED_FUNCTION_PREFIXES):
-                    raise SqlRejected(f"{name}() fonksiyonu güvenlik nedeniyle kullanılamaz.")
+                    raise SqlRejected(f"The function {name}() is blocked for security reasons.")
 
     def _check_tables(self, tree: exp.Expr) -> frozenset[str]:
         cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
         used: set[str] = set()
         for table in tree.find_all(exp.Table):
             if not isinstance(table.this, exp.Identifier):
-                continue  # generate_series(...) gibi tablo fonksiyonları; fonksiyon kontrolünden geçti
+                continue  # table functions such as generate_series(...); already passed the function check
             name, schema = table.name.lower(), table.db.lower()
             if table.catalog:
-                raise SqlRejected("Veritabanı adıyla nitelenmiş tablo adları kullanılamaz.")
+                raise SqlRejected("Table names qualified with a database name are not allowed.")
             if not schema and name in cte_names:
                 continue
             if schema and schema != self.schema:
-                raise SqlRejected(f"Yalnızca '{self.schema}' şemasındaki tablolar sorgulanabilir ('{schema}' değil).")
+                raise SqlRejected(f"Only tables in the '{self.schema}' schema can be queried (not '{schema}').")
             if name not in self.allowed_tables:
                 allowed = ", ".join(sorted(self.allowed_tables))
-                raise SqlRejected(f"'{name}' tablosuna erişim yok. Sorgulanabilir tablolar: {allowed}.")
+                raise SqlRejected(f"No access to table '{name}'. Queryable tables: {allowed}.")
             used.add(name)
         return frozenset(used)
 
     @staticmethod
     def _apply_limit(tree: exp.Query, *, fetch_limit: int) -> exp.Query:
-        """LIMIT yoksa ekler; varsa ve sınırdan büyükse sınıra indirir.
+        """Adds a LIMIT if missing; caps an existing one that is above the limit.
 
-        fetch_limit = max_rows + 1: bir fazla satır çekip sonucun kesilip kesilmediğini anlarız.
+        fetch_limit = max_rows + 1: fetching one extra row tells us whether the result was truncated.
         """
         user_limit = _literal_limit(tree)
         if user_limit is not None and user_limit <= fetch_limit:
             return tree
         if isinstance(tree, exp.Subquery):
-            # "(SELECT ...)" kökü: dışına sarmak yerine içteki sorguya uygula.
+            # "(SELECT ...)" root: apply to the inner query instead of wrapping it.
             inner = tree.unnest()
             if isinstance(inner, exp.Query):
                 return SqlGuard._apply_limit(inner, fetch_limit=fetch_limit)
